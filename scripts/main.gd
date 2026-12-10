@@ -150,12 +150,9 @@ func _make_menu_panel(panel_size: Vector2) -> VBoxContainer:
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen_root.add_child(center)
-	var panel := VBoxContainer.new()
-	panel.custom_minimum_size = panel_size
-	panel.add_theme_constant_override("separation", 16)
-	center.add_child(panel)
-	var panel_bg := Panel.new()
-	panel_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var outer := PanelContainer.new()
+	outer.custom_minimum_size = panel_size
+	center.add_child(outer)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.055, 0.085, 0.065, 0.97)
 	style.border_color = Color(0.31, 0.43, 0.29, 1)
@@ -165,9 +162,10 @@ func _make_menu_panel(panel_size: Vector2) -> VBoxContainer:
 	style.content_margin_right = 34
 	style.content_margin_top = 28
 	style.content_margin_bottom = 28
-	panel_bg.add_theme_stylebox_override("panel", style)
-	panel.add_child(panel_bg)
-	panel.move_child(panel_bg, 0)
+	outer.add_theme_stylebox_override("panel", style)
+	var panel := VBoxContainer.new()
+	panel.add_theme_constant_override("separation", 16)
+	outer.add_child(panel)
 	return panel
 
 func _add_title(parent: VBoxContainer, title: String, subtitle: String) -> void:
