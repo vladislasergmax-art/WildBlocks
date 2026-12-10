@@ -204,7 +204,9 @@ func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vec
 	if right_side:
 		button.anchor_left = 1.0
 		button.anchor_right = 1.0
-		button.position = Vector2(offset.x, offset.y)
+		button.anchor_top = 1.0
+		button.anchor_bottom = 1.0
+		button.position = offset
 	else:
 		button.position = Vector2(offset.x, 0)
 		button.anchor_top = 1.0
@@ -228,11 +230,20 @@ func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vec
 		button.button_down.connect(func(): move_right = true)
 		button.button_up.connect(func(): move_right = false)
 
+func _is_control_area(pos: Vector2) -> bool:
+	var size := get_viewport().get_visible_rect().size
+	if pos.y > size.y - 245.0 and pos.x < 285.0:
+		return true
+	if pos.y > size.y - 185.0 and pos.x > size.x - 175.0:
+		return true
+	return false
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			look_touch = event.index
-			last_touch = event.position
+			if not _is_control_area(event.position):
+				look_touch = event.index
+				last_touch = event.position
 		elif event.index == look_touch:
 			look_touch = -1
 	elif event is InputEventScreenDrag and event.index == look_touch:
