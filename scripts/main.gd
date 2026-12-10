@@ -4,9 +4,11 @@ const WORLD_SIZE := 40
 const CELL_SIZE := 2.0
 const MOVE_SPEED := 5.2
 const LOOK_SENSITIVITY := 0.004
+const WORLD_CATALOG_PATH := "user://worlds.cfg"
 
 var player: CharacterBody3D
 var camera: Camera3D
+var world_root: Node3D
 var pitch := 0.0
 var yaw := 0.0
 var look_touch := -1
@@ -16,14 +18,255 @@ var move_back := false
 var move_left := false
 var move_right := false
 var jump_requested := false
-var info_label: Label
+var world_seed: int = 0
+var world_names: Array[String] = []
+var world_seeds: Array[int] = []
+var screen_root: Control
+var game_layer: CanvasLayer
+var game_ui: Control
+var menu_layer: CanvasLayer
+var paused := false
+var current_world_name := ""
 
 func _ready() -> void:
+	randomize()
+	_load_world_catalog()
+	_show_main_menu()
+
+func _load_world_catalog() -> void:
+	world_names.clear()
+	world_seeds.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(WORLD_CATALOG_PATH) != OK:
+		return
+	var count := int(cfg.get_value("worlds", "count", 0))
+	for i in range(count):
+		var entry: Dictionary = cfg.get_value("worlds", str(i), {})
+		if not entry.is_empty():
+			world_names.append(str(entry.get("name", "Мир %d" % (i + 1))))
+			world_seeds.append(int(entry.get("seed", i + 1)))
+
+func _save_world_catalog() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("worlds", "count", world_names.size())
+	for i in range(world_names.size()):
+		cfg.set_value("worlds", str(i), {"name": world_names[i], "seed": world_seeds[i]})
+	cfg.save(WORLD_CATALOG_PATH)
+
+func _create_menu_layer() -> void:
+	if is_instance_valid(menu_layer):
+		menu_layer.queue_free()
+	menu_layer = CanvasLayer.new()
+	add_child(menu_layer)
+	screen_root = Control.new()
+	screen_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_layer.add_child(screen_root)
+
+func _show_main_menu() -> void:
+	_create_menu_layer()
+	var panel := _make_menu_panel(Vector2(650, 520))
+	_add_title(panel, "WILDBLOCKS", "МИР, КОТОРЫЙ ТЫ СОЗДАЁШЬ САМ")
+	_add_menu_button(panel, "СОЗДАТЬ", "Новый мир или продолжить игру", _show_worlds_screen)
+	_add_menu_button(panel, "НАСТРОЙКИ", "Графика и управление", _show_settings_screen)
+	_add_menu_button(panel, "ВЫХОД", "Закрыть игру", _exit_game)
+
+func _show_worlds_screen() -> void:
+	_create_menu_layer()
+	var panel := _make_menu_panel(Vector2(780, 620))
+	_add_title(panel, "ТВОИ МИРЫ", "Создай новый или выбери сохранённый")
+	_add_menu_button(panel, "+ СОЗДАТЬ НОВЫЙ МИР", "Сгенерировать уникальную карту", _show_new_world_screen)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(680, 260)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 10)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	panel.add_child(scroll)
+	if world_names.is_empty():
+		var empty := Label.new()
+		empty.text = "МИРОВ ПОКА НЕТ"
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.add_theme_font_size_override("font_size", 20)
+		empty.add_theme_color_override("font_color", Color(0.72, 0.78, 0.72))
+		list.add_child(empty)
+	else:
+		for i in range(world_names.size()):
+			var idx := i
+			var seed_text := "SEED  %d" % world_seeds[i]
+			_add_world_entry(list, world_names[i], seed_text, func(): _start_world(world_names[idx], world_seeds[idx]))
+	_add_menu_button(panel, "НАЗАД", "Вернуться в главное меню", _show_main_menu)
+
+func _show_new_world_screen() -> void:
+	_create_menu_layer()
+	var panel := _make_menu_panel(Vector2(650, 480))
+	_add_title(panel, "НОВЫЙ МИР", "Дай своему миру имя")
+	var name_input := LineEdit.new()
+	name_input.placeholder_text = "Название мира"
+	name_input.text = "Новый мир %d" % (world_names.size() + 1)
+	name_input.custom_minimum_size = Vector2(520, 58)
+	name_input.add_theme_font_size_override("font_size", 22)
+	name_input.add_theme_color_override("font_color", Color(0.96, 0.97, 0.92))
+	var input_style := StyleBoxFlat.new()
+	input_style.bg_color = Color(0.08, 0.12, 0.10, 0.96)
+	input_style.border_color = Color(0.34, 0.48, 0.34)
+	input_style.set_border_width_all(2)
+	input_style.set_corner_radius_all(12)
+	input_style.content_margin_left = 16
+	name_input.add_theme_stylebox_override("normal", input_style)
+	name_input.add_theme_stylebox_override("focus", input_style)
+	panel.add_child(name_input)
+	_add_menu_button(panel, "СОЗДАТЬ И ВОЙТИ", "Миру будет присвоен уникальный seed", func():
+		var world_name := name_input.text.strip_edges()
+		if world_name.is_empty():
+			world_name = "Новый мир %d" % (world_names.size() + 1)
+		var new_seed := randi()
+		if new_seed == 0:
+			new_seed = 1
+		world_names.append(world_name)
+		world_seeds.append(new_seed)
+		_save_world_catalog()
+		_start_world(world_name, new_seed)
+	)
+	_add_menu_button(panel, "НАЗАД К МИРАМ", "Не создавать мир", _show_worlds_screen)
+
+func _show_settings_screen() -> void:
+	_create_menu_layer()
+	var panel := _make_menu_panel(Vector2(650, 500))
+	_add_title(panel, "НАСТРОЙКИ", "Параметры игры")
+	var note := Label.new()
+	note.text = "Настройки графики и дальности прорисовки\nдобавим в следующих версиях."
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_font_size_override("font_size", 19)
+	note.add_theme_color_override("font_color", Color(0.78, 0.83, 0.77))
+	panel.add_child(note)
+	_add_menu_button(panel, "НАЗАД", "Вернуться в главное меню", _show_main_menu)
+
+func _make_menu_panel(panel_size: Vector2) -> VBoxContainer:
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.025, 0.045, 0.035, 0.72)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen_root.add_child(backdrop)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen_root.add_child(center)
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size = panel_size
+	panel.add_theme_constant_override("separation", 16)
+	center.add_child(panel)
+	var panel_bg := Panel.new()
+	panel_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.055, 0.085, 0.065, 0.97)
+	style.border_color = Color(0.31, 0.43, 0.29, 1)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(22)
+	style.content_margin_left = 34
+	style.content_margin_right = 34
+	style.content_margin_top = 28
+	style.content_margin_bottom = 28
+	panel_bg.add_theme_stylebox_override("panel", style)
+	panel.add_child(panel_bg)
+	panel.move_child(panel_bg, 0)
+	return panel
+
+func _add_title(parent: VBoxContainer, title: String, subtitle: String) -> void:
+	var heading := Label.new()
+	heading.text = title
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 38)
+	heading.add_theme_color_override("font_color", Color(0.88, 0.91, 0.72))
+	parent.add_child(heading)
+	var sub := Label.new()
+	sub.text = subtitle
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 16)
+	sub.add_theme_color_override("font_color", Color(0.67, 0.75, 0.66))
+	parent.add_child(sub)
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 8
+	parent.add_child(spacer)
+
+func _add_menu_button(parent: VBoxContainer, caption: String, hint: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = caption + "     ›"
+	button.custom_minimum_size = Vector2(0, 68)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_size_override("font_size", 22)
+	button.add_theme_color_override("font_color", Color(0.94, 0.96, 0.89))
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.13, 0.20, 0.14, 1)
+	normal.border_color = Color(0.34, 0.48, 0.32, 1)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(12)
+	normal.content_margin_left = 20
+	var hover := normal.duplicate()
+	hover.bg_color = Color(0.20, 0.30, 0.19, 1)
+	var pressed := normal.duplicate()
+	pressed.bg_color = Color(0.08, 0.14, 0.10, 1)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.pressed.connect(action)
+	parent.add_child(button)
+	var help := Label.new()
+	help.text = hint
+	help.add_theme_font_size_override("font_size", 13)
+	help.add_theme_color_override("font_color", Color(0.65, 0.72, 0.64))
+	parent.add_child(help)
+
+func _add_world_entry(parent: VBoxContainer, world_name: String, seed_text: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = world_name + "     •     " + seed_text + "     ›"
+	button.custom_minimum_size = Vector2(0, 58)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_size_override("font_size", 18)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.18, 0.13, 1)
+	style.border_color = Color(0.28, 0.40, 0.27, 1)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 14
+	button.add_theme_stylebox_override("normal", style)
+	var hover := style.duplicate()
+	hover.bg_color = Color(0.20, 0.29, 0.19, 1)
+	button.add_theme_stylebox_override("hover", hover)
+	button.pressed.connect(action)
+	parent.add_child(button)
+
+func _exit_game() -> void:
+	get_tree().quit()
+
+func _start_world(world_name: String, seed_value: int) -> void:
+	current_world_name = world_name
+	world_seed = seed_value
+	paused = false
+	if is_instance_valid(menu_layer):
+		menu_layer.queue_free()
+	menu_layer = null
+	_reset_world()
 	_setup_environment()
 	_create_terrain()
 	_create_trees()
 	_create_player()
-	_create_mobile_ui()
+	_create_game_ui()
+
+func _reset_world() -> void:
+	if is_instance_valid(world_root):
+		world_root.queue_free()
+	world_root = Node3D.new()
+	world_root.name = "GeneratedWorld"
+	add_child(world_root)
+	player = null
+	camera = null
+	yaw = 0.0
+	pitch = 0.0
+	move_forward = false
+	move_back = false
+	move_left = false
+	move_right = false
 
 func _setup_environment() -> void:
 	var world_env := WorldEnvironment.new()
@@ -46,19 +289,25 @@ func _setup_environment() -> void:
 	env.fog_density = 0.006
 	env.fog_sky_affect = 0.7
 	world_env.environment = env
-	add_child(world_env)
-
+	world_root.add_child(world_env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -32, 0)
 	sun.light_energy = 1.15
 	sun.shadow_enabled = true
-	add_child(sun)
+	world_root.add_child(sun)
 
 func _height_at(x: float, z: float) -> float:
-	var broad := sin(x * 0.075) * 2.4 + cos(z * 0.062) * 2.0
-	var detail := sin((x + z) * 0.16) * 0.55 + cos((x - z) * 0.12) * 0.45
-	var hill := maxf(0.0, 1.0 - Vector2(x - 14.0, z + 10.0).length() / 19.0) * 4.0
-	return broad + detail + hill
+	var seed_rng := RandomNumberGenerator.new()
+	seed_rng.seed = world_seed
+	var phase_x := seed_rng.randf_range(-100.0, 100.0)
+	var phase_z := seed_rng.randf_range(-100.0, 100.0)
+	var broad := sin((x + phase_x) * 0.075) * 2.4 + cos((z + phase_z) * 0.062) * 2.0
+	var detail := sin((x + z + phase_x) * 0.16) * 0.55 + cos((x - z + phase_z) * 0.12) * 0.45
+	var hill_x := seed_rng.randf_range(-22.0, 22.0)
+	var hill_z := seed_rng.randf_range(-22.0, 22.0)
+	var hill := maxf(0.0, 1.0 - Vector2(x - hill_x, z - hill_z).length() / 19.0) * 4.0
+	var ridge := sin((x * 0.035 + z * 0.021) + float(world_seed % 997) * 0.01) * 1.8
+	return broad + detail + hill + ridge
 
 func _create_terrain() -> void:
 	var st := SurfaceTool.new()
@@ -87,15 +336,14 @@ func _create_terrain() -> void:
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 1.0
 	terrain.material_override = mat
-	add_child(terrain)
-
+	world_root.add_child(terrain)
 	var body := StaticBody3D.new()
 	var collision := CollisionShape3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	shape.set_faces(mesh.get_faces())
 	collision.shape = shape
 	body.add_child(collision)
-	add_child(body)
+	world_root.add_child(body)
 
 func _add_ground_vertex(st: SurfaceTool, p: Vector3) -> void:
 	var shade := clampf(0.52 + p.y * 0.018, 0.34, 0.76)
@@ -107,17 +355,18 @@ func _add_ground_vertex(st: SurfaceTool, p: Vector3) -> void:
 
 func _create_trees() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 73421
-	for i in range(75):
+	rng.seed = world_seed
+	var spawn_x := rng.randf_range(-10.0, 10.0)
+	var spawn_z := rng.randf_range(-10.0, 10.0)
+	for i in range(100):
 		var x := rng.randf_range(-WORLD_SIZE * 0.85, WORLD_SIZE * 0.85)
 		var z := rng.randf_range(-WORLD_SIZE * 0.85, WORLD_SIZE * 0.85)
-		if Vector2(x, z).length() < 7.0:
+		if Vector2(x - spawn_x, z - spawn_z).length() < 7.0:
 			continue
 		var ground := _height_at(x, z)
 		var tree := Node3D.new()
 		tree.position = Vector3(x, ground, z)
-		add_child(tree)
-
+		world_root.add_child(tree)
 		var trunk := MeshInstance3D.new()
 		var trunk_mesh := CylinderMesh.new()
 		trunk_mesh.top_radius = 0.18
@@ -129,7 +378,6 @@ func _create_trees() -> void:
 		bark.albedo_color = Color(0.28, 0.17, 0.10)
 		trunk.material_override = bark
 		tree.add_child(trunk)
-
 		var crown := MeshInstance3D.new()
 		var crown_mesh := SphereMesh.new()
 		crown_mesh.radius = rng.randf_range(1.0, 1.5)
@@ -143,10 +391,13 @@ func _create_trees() -> void:
 		tree.add_child(crown)
 
 func _create_player() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x5F3759DF
+	var spawn_x := rng.randf_range(-10.0, 10.0)
+	var spawn_z := rng.randf_range(-10.0, 10.0)
 	player = CharacterBody3D.new()
-	player.position = Vector3(0, _height_at(0, 0) + 2.0, 0)
-	add_child(player)
-
+	player.position = Vector3(spawn_x, _height_at(spawn_x, spawn_z) + 2.0, spawn_z)
+	world_root.add_child(player)
 	var capsule := CollisionShape3D.new()
 	var capsule_shape := CapsuleShape3D.new()
 	capsule_shape.radius = 0.34
@@ -154,14 +405,11 @@ func _create_player() -> void:
 	capsule.shape = capsule_shape
 	capsule.position.y = 0.9
 	player.add_child(capsule)
-
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 1.62, 0)
 	camera.current = true
 	camera.fov = 78.0
 	player.add_child(camera)
-
-	# Simple visible lower body for first-person look-down view.
 	var pants := StandardMaterial3D.new()
 	pants.albedo_color = Color(0.12, 0.16, 0.22)
 	var leg_mesh := CapsuleMesh.new()
@@ -174,47 +422,52 @@ func _create_player() -> void:
 		leg.material_override = pants
 		player.add_child(leg)
 
-func _create_mobile_ui() -> void:
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	var root := Control.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(root)
+func _create_game_ui() -> void:
+	game_layer = CanvasLayer.new()
+	add_child(game_layer)
+	game_ui = Control.new()
+	game_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	game_layer.add_child(game_ui)
+	var world_label := Label.new()
+	world_label.text = current_world_name
+	world_label.position = Vector2(22, 16)
+	world_label.add_theme_font_size_override("font_size", 22)
+	world_label.add_theme_color_override("font_color", Color(1, 1, 1))
+	game_ui.add_child(world_label)
+	var pause_button := _make_hud_button("Ⅱ", Vector2(-82, 18), Vector2(64, 58), true)
+	pause_button.pressed.connect(_show_pause_menu)
+	_add_hold_button(game_ui, "▲", Vector2(96, -190), Vector2(70, 70), "forward")
+	_add_hold_button(game_ui, "▼", Vector2(96, -42), Vector2(70, 70), "back")
+	_add_hold_button(game_ui, "◀", Vector2(18, -116), Vector2(70, 70), "left")
+	_add_hold_button(game_ui, "▶", Vector2(174, -116), Vector2(70, 70), "right")
+	_add_hold_button(game_ui, "ПРЫЖОК", Vector2(-158, -84), Vector2(136, 68), "jump", true)
 
-	info_label = Label.new()
-	info_label.text = "WILDBLOCKS  •  ПРОТОТИП"
-	info_label.position = Vector2(22, 18)
-	info_label.add_theme_font_size_override("font_size", 22)
-	info_label.add_theme_color_override("font_color", Color(1, 1, 1))
-	root.add_child(info_label)
-
-	_add_hold_button(root, "▲", Vector2(92, -190), Vector2(74, 74), "forward")
-	_add_hold_button(root, "▼", Vector2(92, -100), Vector2(74, 74), "back")
-	_add_hold_button(root, "◀", Vector2(8, -145), Vector2(74, 74), "left")
-	_add_hold_button(root, "▶", Vector2(176, -145), Vector2(74, 74), "right")
-	_add_hold_button(root, "ПРЫЖОК", Vector2(-150, -112), Vector2(132, 72), "jump", true)
-
-func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vector2, action: String, right_side := false) -> void:
+func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_side := false) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.custom_minimum_size = size
 	button.size = size
-	button.anchor_left = 0.0
-	button.anchor_right = 0.0
+	button.add_theme_font_size_override("font_size", 22)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.06, 0.10, 0.08, 0.78)
+	style.border_color = Color(0.55, 0.67, 0.49, 0.85)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	button.add_theme_stylebox_override("normal", style)
+	button.add_theme_stylebox_override("hover", style)
 	if right_side:
 		button.anchor_left = 1.0
 		button.anchor_right = 1.0
-		button.anchor_top = 1.0
-		button.anchor_bottom = 1.0
+		button.anchor_top = 0.0
+		button.anchor_bottom = 0.0
 		button.position = offset
 	else:
-		button.position = Vector2(offset.x, 0)
-		button.anchor_top = 1.0
-		button.anchor_bottom = 1.0
 		button.position = offset
-	button.add_theme_font_size_override("font_size", 18)
-	button.modulate = Color(1, 1, 1, 0.82)
-	root.add_child(button)
+	game_ui.add_child(button)
+	return button
+
+func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vector2, action: String, right_side := false) -> void:
+	var button := _make_hud_button(caption, offset, size, right_side)
 	if action == "jump":
 		button.button_down.connect(func(): jump_requested = true)
 	elif action == "forward":
@@ -230,15 +483,74 @@ func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vec
 		button.button_down.connect(func(): move_right = true)
 		button.button_up.connect(func(): move_right = false)
 
+func _show_pause_menu() -> void:
+	if paused:
+		return
+	paused = true
+	get_tree().paused = true
+	var overlay := ColorRect.new()
+	overlay.name = "PauseOverlay"
+	overlay.color = Color(0.01, 0.025, 0.018, 0.72)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.process_mode = Node.PROCESS_MODE_ALWAYS
+	game_ui.add_child(overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.process_mode = Node.PROCESS_MODE_ALWAYS
+	overlay.add_child(center)
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size = Vector2(420, 300)
+	panel.add_theme_constant_override("separation", 14)
+	panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	center.add_child(panel)
+	var title := Label.new()
+	title.text = "ПАУЗА"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", Color(0.9, 0.93, 0.75))
+	panel.add_child(title)
+	var resume := _make_pause_button("ПРОДОЛЖИТЬ")
+	resume.pressed.connect(func():
+		overlay.queue_free()
+		paused = false
+		get_tree().paused = false
+	)
+	panel.add_child(resume)
+	var exit := _make_pause_button("В МЕНЮ МИРОВ")
+	exit.pressed.connect(func():
+		get_tree().paused = false
+		paused = false
+		if is_instance_valid(game_layer):
+			game_layer.queue_free()
+		_show_worlds_screen()
+	)
+	panel.add_child(exit)
+
+func _make_pause_button(caption: String) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size = Vector2(0, 62)
+	button.add_theme_font_size_override("font_size", 20)
+	button.process_mode = Node.PROCESS_MODE_ALWAYS
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.13, 0.20, 0.14, 1)
+	style.set_corner_radius_all(10)
+	button.add_theme_stylebox_override("normal", style)
+	return button
+
 func _is_control_area(pos: Vector2) -> bool:
 	var size := get_viewport().get_visible_rect().size
 	if pos.y > size.y - 245.0 and pos.x < 285.0:
 		return true
-	if pos.y > size.y - 185.0 and pos.x > size.x - 175.0:
+	if pos.y > size.y - 160.0 and pos.x > size.x - 180.0:
+		return true
+	if pos.y < 100.0 and pos.x > size.x - 120.0:
 		return true
 	return false
 
 func _input(event: InputEvent) -> void:
+	if not is_instance_valid(player) or paused:
+		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			if not _is_control_area(event.position):
@@ -260,7 +572,7 @@ func _input(event: InputEvent) -> void:
 		camera.rotation.x = pitch
 
 func _physics_process(delta: float) -> void:
-	if not is_instance_valid(player):
+	if not is_instance_valid(player) or paused:
 		return
 	var input_dir := Vector2(
 		float(move_right) - float(move_left),
