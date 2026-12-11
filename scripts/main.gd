@@ -18,6 +18,8 @@ var move_back := false
 var move_left := false
 var move_right := false
 var jump_requested := false
+var hud_action_buttons: Dictionary = {}
+var active_hud_touches: Dictionary = {}
 var world_seed: int = 0
 var world_names: Array[String] = []
 var world_seeds: Array[int] = []
@@ -421,6 +423,8 @@ func _create_player() -> void:
 		player.add_child(leg)
 
 func _create_game_ui() -> void:
+	hud_action_buttons.clear()
+	active_hud_touches.clear()
 	game_layer = CanvasLayer.new()
 	add_child(game_layer)
 	game_ui = Control.new()
@@ -465,20 +469,18 @@ func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_sid
 
 func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vector2, action: String, right_side := false) -> void:
 	var button := _make_hud_button(caption, offset, size, right_side, true)
-	if action == "jump":
-		button.button_down.connect(func(): jump_requested = true)
-	elif action == "forward":
-		button.button_down.connect(func(): move_forward = true)
-		button.button_up.connect(func(): move_forward = false)
-	elif action == "back":
-		button.button_down.connect(func(): move_back = true)
-		button.button_up.connect(func(): move_back = false)
-	elif action == "left":
-		button.button_down.connect(func(): move_left = true)
-		button.button_up.connect(func(): move_left = false)
-	elif action == "right":
-		button.button_down.connect(func(): move_right = true)
-		button.button_up.connect(func(): move_right = false)
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_action_buttons[action] = button
+
+func _set_hud_action(action: String, active: bool) -> void:
+	match action:
+		"forward": move_forward = active
+		"back": move_back = active
+		"left": move_left = active
+		"right": move_right = active
+		"jump":
+			if active:
+				jump_requested = true
 
 func _show_pause_menu() -> void:
 	if paused:
@@ -550,11 +552,23 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
+			for action in hud_action_buttons.keys():
+				var button: Control = hud_action_buttons[action]
+				if is_instance_valid(button) and button.get_global_rect().has_point(event.position):
+					active_hud_touches[event.index] = str(action)
+					_set_hud_action(str(action), true)
+					return
 			if not _is_control_area(event.position):
 				look_touch = event.index
 				last_touch = event.position
-		elif event.index == look_touch:
-			look_touch = -1
+		else:
+			if active_hud_touches.has(event.index):
+				var action := str(active_hud_touches[event.index])
+				active_hud_touches.erase(event.index)
+				_set_hud_action(action, false)
+				return
+			if event.index == look_touch:
+				look_touch = -1
 	elif event is InputEventScreenDrag and event.index == look_touch:
 		var drag_delta: Vector2 = event.position - last_touch
 		last_touch = event.position
