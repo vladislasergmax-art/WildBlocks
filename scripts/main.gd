@@ -470,7 +470,10 @@ func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_sid
 func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vector2, action: String, right_side := false) -> void:
 	var button := _make_hud_button(caption, offset, size, right_side, true)
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
-	hud_action_buttons[action] = button
+	button.focus_mode = Control.FOCUS_NONE
+	button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	button.button_down.connect(func(): _set_hud_action(action, true))
+	button.button_up.connect(func(): _set_hud_action(action, false))
 
 func _set_hud_action(action: String, active: bool) -> void:
 	match action:
@@ -552,21 +555,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			for action in hud_action_buttons.keys():
-				var button: Control = hud_action_buttons[action]
-				if is_instance_valid(button) and button.get_global_rect().has_point(event.position):
-					active_hud_touches[event.index] = str(action)
-					_set_hud_action(str(action), true)
-					return
 			if not _is_control_area(event.position):
 				look_touch = event.index
 				last_touch = event.position
 		else:
-			if active_hud_touches.has(event.index):
-				var action := str(active_hud_touches[event.index])
-				active_hud_touches.erase(event.index)
-				_set_hud_action(action, false)
-				return
 			if event.index == look_touch:
 				look_touch = -1
 	elif event is InputEventScreenDrag and event.index == look_touch:
