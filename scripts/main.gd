@@ -20,6 +20,8 @@ var move_right := false
 var jump_requested := false
 var hud_action_buttons: Dictionary = {}
 var active_hud_touches: Dictionary = {}
+var hud_tap_timers: Dictionary = {"forward": 0.0, "back": 0.0, "left": 0.0, "right": 0.0}
+var hud_held_actions: Dictionary = {"forward": false, "back": false, "left": false, "right": false}
 var world_seed: int = 0
 var world_names: Array[String] = []
 var world_seeds: Array[int] = []
@@ -474,16 +476,25 @@ func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vec
 	button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	button.button_down.connect(func(): _set_hud_action(action, true))
 	button.button_up.connect(func(): _set_hud_action(action, false))
+	button.pressed.connect(func(): _pulse_hud_action(action))
 
 func _set_hud_action(action: String, active: bool) -> void:
-	match action:
-		"forward": move_forward = active
-		"back": move_back = active
-		"left": move_left = active
-		"right": move_right = active
-		"jump":
-			if active:
-				jump_requested = true
+	if hud_held_actions.has(action):
+		hud_held_actions[action] = active
+		_update_hud_movement_states()
+	elif action == "jump" and active:
+		jump_requested = true
+
+func _pulse_hud_action(action: String) -> void:
+	if hud_tap_timers.has(action):
+		hud_tap_timers[action] = 0.28
+		_update_hud_movement_states()
+
+func _update_hud_movement_states() -> void:
+	move_forward = bool(hud_held_actions["forward"]) or float(hud_tap_timers["forward"]) > 0.0
+	move_back = bool(hud_held_actions["back"]) or float(hud_tap_timers["back"]) > 0.0
+	move_left = bool(hud_held_actions["left"]) or float(hud_tap_timers["left"]) > 0.0
+	move_right = bool(hud_held_actions["right"]) or float(hud_tap_timers["right"]) > 0.0
 
 func _show_pause_menu() -> void:
 	if paused:
@@ -577,6 +588,9 @@ func _input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player) or paused:
 		return
+	for action in hud_tap_timers.keys():
+		hud_tap_timers[action] = maxf(0.0, float(hud_tap_timers[action]) - delta)
+	_update_hud_movement_states()
 	var input_dir := Vector2(
 		float(move_right) - float(move_left),
 		float(move_back) - float(move_forward)
