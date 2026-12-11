@@ -440,7 +440,7 @@ func _create_game_ui() -> void:
 	_add_hold_button(game_ui, "▶", Vector2(174, -116), Vector2(70, 70), "right")
 	_add_hold_button(game_ui, "ПРЫЖОК", Vector2(-158, -84), Vector2(136, 68), "jump", true)
 
-func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_side := false) -> Button:
+func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_side := false, bottom_anchor := false) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.custom_minimum_size = size
@@ -456,16 +456,15 @@ func _make_hud_button(caption: String, offset: Vector2, size: Vector2, right_sid
 	if right_side:
 		button.anchor_left = 1.0
 		button.anchor_right = 1.0
-		button.anchor_top = 0.0
-		button.anchor_bottom = 0.0
-		button.position = offset
-	else:
-		button.position = offset
+	if bottom_anchor:
+		button.anchor_top = 1.0
+		button.anchor_bottom = 1.0
+	button.position = offset
 	game_ui.add_child(button)
 	return button
 
 func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vector2, action: String, right_side := false) -> void:
-	var button := _make_hud_button(caption, offset, size, right_side)
+	var button := _make_hud_button(caption, offset, size, right_side, true)
 	if action == "jump":
 		button.button_down.connect(func(): jump_requested = true)
 	elif action == "forward":
