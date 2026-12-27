@@ -269,7 +269,6 @@ func _start_world(world_name: String, seed_value: int) -> void:
 	_prepare_height_params()
 	_setup_shared_resources()
 	_setup_environment()
-	# Сначала земля, потом игрок — иначе проваливается сквозь мир
 	_create_player()
 	_force_update_chunks()
 	_snap_player_to_ground()
@@ -533,8 +532,9 @@ func _create_player() -> void:
 	var spawn_z := rng.randf_range(-8.0, 8.0)
 	player = CharacterBody3D.new()
 	player.floor_stop_on_slope = true
-	player.floor_max_angle = deg_to_rad(50.0)
-	player.floor_snap_length = 0.3
+	player.floor_max_angle = deg_to_rad(55.0)
+	player.floor_snap_length = 0.4
+	player.safe_margin = 0.08
 	player.position = Vector3(spawn_x, _height_at(spawn_x, spawn_z) + 5.0, spawn_z)
 	player.velocity = Vector3.ZERO
 	world_root.add_child(player)
@@ -611,18 +611,19 @@ func _add_hold_button(root: Control, caption: String, offset: Vector2, size: Vec
 	var button := _make_hud_button(caption, offset, size, right_side, true)
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.focus_mode = Control.FOCUS_NONE
-	button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-	button.button_down.connect(func(): _set_hud_action(action, true))
-	button.button_up.connect(func(): _set_hud_action(action, false))
-	button.pressed.connect(func(): _pulse_hud_action(action))
+	button.button_down.connect(func():
+		_set_hud_action(action, true)
+	)
+	button.button_up.connect(func():
+		_set_hud_action(action, false)
+	)
 	button.gui_input.connect(func(event: InputEvent):
 		if event is InputEventScreenTouch:
-			if event.pressed:
-				_set_hud_action(action, true)
-			else:
-				_set_hud_action(action, false)
-		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			_set_hud_action(action, event.pressed)
+			button.accept_event()
+		elif event is InputEventScreenDrag:
+			_set_hud_action(action, true)
+			button.accept_event()
 	)
 
 func _set_hud_action(action: String, active: bool) -> void:
@@ -735,35 +736,50 @@ func _input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player) or paused:
 		return
+
 	for action in hud_tap_timers.keys():
 		hud_tap_timers[action] = maxf(0.0, float(hud_tap_timers[action]) - delta)
 	_update_hud_movement_states()
-	var key_forward := Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W)
-	var key_back := Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S)
-	var key_left := Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A)
-	var key_right := Input.is_action_pressed("ui_right") or Input.is_key_pressed(KEY_D)
+
+	var key_forward := Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
+	var key_back := Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	var key_left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
+	var key_right := Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	if Input.is_key_pressed(KEY_SPACE):
 		jump_requested = true
-	var input_dir := Vector2(
-		float(move_right or key_right) - float(move_left or key_left),
-		float(move_back or key_back) - float(move_forward or key_forward)
-	)
+
+	var ix := 0.0
+	var iz := 0.0
+	if move_right or key_right:
+		ix += 1.0
+	if move_left or key_left:
+		ix -= 1.0
+	if move_back or key_back:
+		iz += 1.0
+	if move_forward or key_forward:
+		iz -= 1.0
+
 	var direction := Vector3.ZERO
-	if input_dir.length_squared() > 0.0:
-		direction = (player.transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	if absf(ix) > 0.001 or absf(iz) > 0.001:
+		var basis := player.global_transform.basis
+		direction = (basis * Vector3(ix, 0.0, iz)).normalized()
+
 	player.velocity.x = direction.x * MOVE_SPEED
 	player.velocity.z = direction.z * MOVE_SPEED
-	# Защита от проваливания в пустоту
-	if player.global_position.y < -30.0:
+
+	if player.global_position.y < -50.0:
 		_snap_player_to_ground()
 		_force_update_chunks()
-	if not player.is_on_floor():
+
+	if player.is_on_floor():
+		if jump_requested:
+			player.velocity.y = 7.0
+		elif direction.length_squared() < 0.001:
+			player.velocity.y = 0.0
+	else:
 		player.velocity.y -= 20.0 * delta
-	elif jump_requested:
-		player.velocity.y = 7.0
 	jump_requested = false
+
 	player.move_and_slide()
-	if player.global_position.y < _height_at(player.global_position.x, player.global_position.z) - 0.5:
-		_snap_player_to_ground()
 	_update_chunks()
 	_process_chunk_queue()
